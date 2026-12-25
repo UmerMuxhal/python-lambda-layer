@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Stand-in for the AWS CLI: records each call and answers publish-layer-version.
+set -euo pipefail
+printf '%s\n' "$*" >> "$AWS_CALLS"
+if [[ "${AWS_FAIL_ON:-}" != "" && "$*" == *"$AWS_FAIL_ON"* ]]; then
+  echo "simulated AWS failure" >&2
+  exit 254
+fi
+if [[ "$*" == "lambda publish-layer-version"* ]]; then
+  arn="arn:aws:lambda:us-east-1:111122223333:layer:$4"
+  echo "{\"LayerArn\": \"$arn\", \"LayerVersionArn\": \"$arn:7\", \"Version\": 7}"
+fi

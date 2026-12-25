@@ -1,95 +1,90 @@
-# Publish or Update AWS Lambda Layer for python
+# Publish an AWS Lambda layer for Python
 
-![Static Badge](https://img.shields.io/badge/v1-brightgreen?style=flat-square&logo=python&logoColor=yellow&label=lambda-layer&link=https%3A%2F%2Fgithub.com%2FUmerMuxhal%2Fpython-lambda-layer%2Ftree%2Fv1)
-[![GitHubActions](https://img.shields.io/badge/listed%20on-GitHubActions-blue.svg)](https://github.com/marketplace/actions/python-lambda-layer)
+[![CI](https://github.com/UmerMuxhal/python-lambda-layer/actions/workflows/ci.yml/badge.svg)](https://github.com/UmerMuxhal/python-lambda-layer/actions/workflows/ci.yml)
+[![GitHub Marketplace](https://img.shields.io/badge/GitHub-Marketplace-blue.svg)](https://github.com/marketplace/actions/python-lambda-layer)
 
-- [Objective](#objective)
-- [Usage](#usage)
-    - [Inputs](#inputs)
-    - [Example](#example)
-- [Published Layer Name](#published-layer-name)
-
-## Objective
-
-A Lambda layer is a .zip file archive that contains supplementary code or data. Layers usually contain library
-dependencies, a custom runtime, or configuration files. Layers promote code sharing and separation of responsibilities
-so that you can iterate faster on writing business logic.
-
-Reasons to use layers are listed below:
-
-- To reduce the size of your deployment packages.
-- To separate core function logic from dependencies.
-- To share dependencies across multiple functions.
-- To use the Lambda console code editor.
-
-Objective of this action is to streamline the process of publishing an AWS Lambda Layer in GitHub workflows, eliminating
-the need to manually write code.
+This action installs the packages in your `requirements.txt`, zips them as a Lambda layer, uploads the zip to S3 and publishes a new layer version. The layer is private to your AWS account unless you choose to share it.
 
 ## Usage
-
-Usage of this action requires following parameters.
-
-### Inputs
-
-| Name              | Type   | Required | Description                                                                                             |
-|-------------------|--------|----------|---------------------------------------------------------------------------------------------------------|
-| `python_version`  | string | No       | Python Version, default value is `3.7`                                                                  |
-| `layer_name`      | string | Yes      | Name of AWS Lambda Layer                                                                                |
-| `layer_directory` | string | No       | Path of `requirements.txt` file in repository.                                                          |
-| `bucket_name`     | string | Yes      | S3 bucket name where lambda layer will be uploaded                                                      |
-| `bucket_path`     | string | No       | Folder path inside the S3 bucket (Optional)                                                             |
-| `aws_account_id`  | string | No       | An AWS Account ID to grant layer usage permissions to, default value is `*` to share with all accounts |
-
-The `python_version` only accepts versions of python mentioned in AWS Lambda
-docs; [Lambda runtimes](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html).
-
-The `layer_name` can be anything you prefer. This is restricted to letters, numbers, hyphens, and underscores.
-
-The `layer_directory` is the folder path in git repository where `requirements.txt` file exists. It is optional in
-case `requirements.txt` file is in root of repository.
-
-The `bucket_name` parameter is the name of S3 bucket in which you want to upload the lambda layer.
-
-The `bucket_path` parameter is the folder path for lambda layer in S3 bucket. Use the format `lambda-layers/` to add S3
-path.
-
-The `aws_account_id` parameter is an AWS account number with which you want to share the lambda layer. To share it with
-all accounts, use "*".
-
-### Example
 
 ```yaml
 name: publish-python-lambda-layer
 on:
   push:
-    branches:
-      - dev
-jobs:
-  build:
-    runs-on: ubuntu-latest
+    branches: [main]
 
+jobs:
+  publish:
+    runs-on: ubuntu-latest
     steps:
-      - name: Configure AWS Credentials
+      - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
-      - name: Publish Lambda layer
-        uses: UmerMuxhal/python-lambda-layer@v1
+      - name: Publish the layer
+        id: layer
+        uses: UmerMuxhal/python-lambda-layer@v2
         with:
-          python_version: 3.8
-          layer_name: "my-lambda-layer"
-          layer_directory: "requirements_folder"
-          bucket_name: "my-s3-bucket"
-          bucket_path: "layers/"
-          aws_account_id: ${{ secrets.AWS_ACCOUNT_ID }}
+          python_version: "3.14"
+          layer_name: my-lambda-layer
+          layer_directory: requirements_folder
+          bucket_name: my-s3-bucket
+          bucket_path: layers/
+
+      - name: Use the new layer version
+        run: echo "${{ steps.layer.outputs.layer_version_arn }}"
 ```
 
-## Published Layer Name
+The action checks out your repository itself, so files created by earlier steps may be removed.
 
-The ARN of published lambda layer will look like the following.
+## Inputs
 
-arn:aws:lambda:`<AWS_REGION>`:`<AWS_ACCOUNT_ID>`:layer:`<layer_name>`-`<python_version>`:`<layer_version>`
+| Name | Required | Default | Description |
+|---|---|---|---|
+| `layer_name` | Yes | | Name of the layer. The Python version is added to the end. |
+| `bucket_name` | Yes | | S3 bucket the zip is uploaded to. |
+| `python_version` | No | `"3.14"` | A [Python version that Lambda supports](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html), 3.10 or later. Put it in quotes. |
+| `layer_directory` | No | `./` | Directory that contains `requirements.txt`. |
+| `bucket_path` | No | | Key prefix in the bucket. End it with a slash, for example `layers/`. |
+| `aws_account_id` | No | | Account to share the layer with. Empty keeps it private. `"*"` lets every AWS account use and download it. |
 
+## Outputs
+
+| Name | Example |
+|---|---|
+| `layer_name` | `my-lambda-layer-314` |
+| `layer_version` | `7` |
+| `layer_arn` | `arn:aws:lambda:us-east-1:111122223333:layer:my-lambda-layer-314` |
+| `layer_version_arn` | `arn:aws:lambda:us-east-1:111122223333:layer:my-lambda-layer-314:7` |
+
+Use `layer_version_arn` to attach the layer to a function.
+
+## AWS permissions
+
+- `s3:PutObject` and `s3:GetObject` on the bucket path
+- `lambda:PublishLayerVersion`
+- `lambda:AddLayerVersionPermission`, only if you set `aws_account_id`
+
+## Compiled packages
+
+Packages are installed for the runner's processor. Build on an x86_64 runner for x86_64 functions, and on an arm64 runner for arm64 functions.
+
+## Upgrading from v1
+
+- **Layers are now private by default.** v1 shared every layer version with all AWS accounts unless you set `aws_account_id`. To keep sharing publicly, set `aws_account_id: "*"`.
+- **Versions published with v1 stay public.** Upgrading doesn't change them. To make one private, run:
+
+  ```bash
+  aws lambda get-layer-version-policy --layer-name my-lambda-layer-38 --version-number 1
+  aws lambda remove-layer-version-permission --layer-name my-lambda-layer-38 --version-number 1 --statement-id STATEMENT_ID_FROM_THE_POLICY
+  ```
+
+- **The default Python version is now 3.14**, up from 3.7. Versions below 3.10 are rejected.
+- **Outputs now work.** v1 never exposed them to later steps.
+
+## License
+
+MIT

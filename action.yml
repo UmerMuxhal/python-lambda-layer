@@ -1,7 +1,6 @@
 name: python-lambda-layer
-description: This action will create version or publish an AWS Lambda Layer from GitHub Workflow.
+description: Build a Python AWS Lambda layer from requirements.txt and publish a new version. Private by default.
 author: Umer Mughal
-
 
 branding:
   icon: layers
@@ -9,72 +8,73 @@ branding:
 
 inputs:
   python_version:
-    description: Python Version, default value is '3.7'
-    default: "3.7"
+    description: Python version of the layer. Quote it in YAML, because an unquoted 3.10 is read as 3.1.
+    default: "3.14"
   layer_name:
-    description: Name of AWS Lambda Layer
+    description: Name of the Lambda layer. The Python version is added to the end, for example my-layer-314.
     required: true
   layer_directory:
-    description: Working directory in repository where "requirements.txt" file exists
+    description: Directory that contains requirements.txt
     default: "./"
   bucket_name:
-    description: S3 bucket name where lambda layer will be uploaded
+    description: S3 bucket the layer zip is uploaded to
     required: true
   bucket_path:
-    description: An optional prefix that will be used for a folder path inside the S3 bucket
+    description: Optional key prefix inside the bucket, for example "layers/"
     default: ""
   aws_account_id:
-    description: An AWS Account ID to grant layer usage permissions to. (Use "*" to share with all accounts)
-    default: "*"
+    description: >-
+      12-digit AWS account ID to share the layer with. Empty (the default) keeps the layer private.
+      "*" lets every AWS account use it.
+    default: ""
+
+outputs:
+  layer_name:
+    description: Full name of the published layer, including the Python version suffix
+    value: ${{ steps.publish.outputs.layer_name }}
+  layer_version:
+    description: Version number that was published
+    value: ${{ steps.publish.outputs.layer_version }}
+  layer_arn:
+    description: ARN of the layer, without a version
+    value: ${{ steps.publish.outputs.layer_arn }}
+  layer_version_arn:
+    description: ARN of the published version. Use this one to attach the layer to a function.
+    value: ${{ steps.publish.outputs.layer_version_arn }}
 
 runs:
-  using: 'composite'
+  using: composite
   steps:
-    - name: Checkout Branch
-      uses: actions/checkout@v3
+    - name: Check inputs
+      shell: bash
+      env:
+        PYTHON_VERSION: ${{ inputs.python_version }}
+        AWS_SHARE_ACCOUNT_ID: ${{ inputs.aws_account_id }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/validate.sh"
 
-    - name: Setup Python Version
-      uses: actions/setup-python@v4
+    - name: Check out the repository
+      uses: actions/checkout@v7
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ inputs.python_version }}
-        cache: 'pip'
 
-    - name: Install Python Requirements
+    - name: Build the layer
       shell: bash
-      working-directory: ${{ inputs.layer_directory }}
-      run: |
-        echo "Building Python Layer 🚧"
-        mkdir -p python && pip3 install -r requirements.txt -t ./python
-        zip -r lambda_layer.zip ./python
+      env:
+        LAYER_DIRECTORY: ${{ inputs.layer_directory }}
+        LAYER_ZIP: ${{ runner.temp }}/lambda_layer.zip
+      run: bash "$GITHUB_ACTION_PATH/scripts/build.sh"
 
-    - name: Upload Zip and Create Layer
+    - name: Publish the layer
+      id: publish
       shell: bash
-      id: publish-layer
-      working-directory: ${{ inputs.layer_directory }}
-      run: |
-        RUNTIME="python${{ inputs.python_version }}"
-        VERSION="${{ inputs.python_version }}"
-        NEW_LAYER_NAME="${{ inputs.layer_name }}-$(echo "$VERSION" | tr -d '.')"
-        ZIP_FILE="${NEW_LAYER_NAME}.zip"
-        
-        echo "Upload Lambda Layer on S3 🚀"
-        aws s3 cp ./lambda_layer.zip s3://${{ inputs.bucket_name }}/${{ inputs.bucket_path }}${ZIP_FILE}
-        
-        RESPONSE=$(aws lambda publish-layer-version \
-        --layer-name ${NEW_LAYER_NAME} \
-        --compatible-runtimes ${RUNTIME} \
-        --description "${{ inputs.layer_name }} Layer" \
-        --content S3Bucket=${{ inputs.bucket_name }},S3Key=${{ inputs.bucket_path }}${ZIP_FILE})
-
-        echo "::set-output name=layer_version::$(echo $RESPONSE | jq -r '.Version')"
-        echo "::set-output name=layer_arn::$(echo $RESPONSE | jq -r '.LayerArn')"
-        echo "::set-output name=layer_name::${NEW_LAYER_NAME}"
-
-    - name: Add Lambda Layer Permission
-      shell: bash
-      run: |
-        aws lambda add-layer-version-permission --layer-name ${{ steps.publish-layer.outputs.layer_name }} \
-        --version-number ${{ steps.publish-layer.outputs.layer_version }} \
-        --principal ${{ inputs.aws_account_id }} \
-        --statement-id "GrantAccountAccess-${RANDOM}" \
-        --action lambda:GetLayerVersion
+      env:
+        PYTHON_VERSION: ${{ inputs.python_version }}
+        LAYER_NAME: ${{ inputs.layer_name }}
+        BUCKET_NAME: ${{ inputs.bucket_name }}
+        BUCKET_PATH: ${{ inputs.bucket_path }}
+        AWS_SHARE_ACCOUNT_ID: ${{ inputs.aws_account_id }}
+        LAYER_ZIP: ${{ runner.temp }}/lambda_layer.zip
+      run: bash "$GITHUB_ACTION_PATH/scripts/publish.sh"
